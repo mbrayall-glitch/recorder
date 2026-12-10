@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  Last Word recorder.
+  Apps Script pages can't use the microphone, so Last Word opens this small page in a popup.
+  The student records here, and the recording goes straight back to the Last Word window that opened it.
+
+  Privacy: this page has no server and saves nothing. The rule below (Content-Security-Policy)
+  blocks it from sending anything anywhere over the network; the only way out is postMessage to the
+  Last Word window, and only to a Google Apps Script address.
+-->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src blob: data:; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Last Word recorder</title>
+<style>
+  :root { --teal: #0B6E5F; --mint: #E3F3EF; --ink: #14201D; --muted: #5B6B67; --coral: #C2410C; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--mint); color: var(--ink);
+         font-family: "Segoe UI", system-ui, -apple-system, sans-serif; padding: 20px; }
+  .card { background: #fff; border-radius: 24px; padding: 28px 24px; width: 100%; max-width: 380px; text-align: center;
+          display: flex; flex-direction: column; gap: 16px; align-items: center; box-shadow: 0 10px 30px rgba(11, 110, 95, 0.12); }
+  h1 { font-size: 20px; margin: 0; }
+  p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.45; }
+  .big { width: 112px; height: 112px; border-radius: 50%; border: 0; cursor: pointer; display: grid; place-items: center;
+         background: var(--teal); color: #fff; font-size: 15px; font-weight: 700; font-family: inherit; transition: transform 0.15s; }
+  .big:hover { transform: scale(1.04); }
+  .big:focus-visible, button:focus-visible { outline: 3px solid #F2B84B; outline-offset: 3px; }
+  .big .dot { width: 26px; height: 26px; border-radius: 50%; background: #F87171; margin: 0 auto 6px; }
+  .big.rec { background: #B91C1C; animation: pulse 1.4s infinite; }
+  .big.rec .dot { border-radius: 5px; background: #fff; }
+  @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(185, 28, 28, 0.35); } 50% { box-shadow: 0 0 0 14px rgba(185, 28, 28, 0); } }
+  .time { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  audio { width: 100%; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  .btn { border: 0; border-radius: 999px; padding: 12px 20px; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+  .btn.dark { background: var(--ink); color: #fff; }
+  .btn.light { background: #fff; color: var(--ink); border: 1px solid #DCE4E1; }
+  .btn:disabled { opacity: 0.6; cursor: default; }
+  .err { color: var(--coral); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1 id="title">Record your answer</h1>
+  <p id="hint"></p>
+  <button type="button" class="big" id="rec"><span><span class="dot"></span><span id="rec-label">Record</span></span></button>
+  <div class="time" id="time" aria-live="off">0:00</div>
+  <audio id="preview" controls hidden></audio>
+  <div class="row" id="after" hidden>
+    <button type="button" class="btn dark" id="use">Use this recording</button>
+    <button type="button" class="btn light" id="again">Record again</button>
+  </div>
+  <p id="status" role="status" aria-live="polite"></p>
+</main>
+<script>
+(function () {
+  var TEXT = {
+    en: { title: 'Record your answer', hint: 'Click the button and start talking. Click it again when you\'re done. You can listen before you send it.',
+          rec: 'Record', stop: 'Stop', use: 'Use this recording', again: 'Record again', sending: 'Sending…', sent: 'Sent! This window will close.',
+          limit: 'That\'s the time limit, so it stopped by itself.', blocked: 'Your browser blocked the microphone. Click the lock or camera icon in the address bar, allow the microphone, then try again.',
+          nomic: 'No microphone was found. Ask your teacher, or choose "Type instead" in Last Word.', wrong: 'Open the recorder from a Last Word ticket.', closed: 'The Last Word window was closed. Go back to your ticket and try again.' },
+    es: { title: 'Graba tu respuesta', hint: 'Haz clic en el botón y empieza a hablar. Haz clic otra vez cuando termines. Puedes escucharla antes de enviarla.',
+          rec: 'Grabar', stop: 'Parar', use: 'Usar esta grabación', again: 'Grabar otra vez', sending: 'Enviando…', sent: '¡Enviada! Esta ventana se va a cerrar.',
+          limit: 'Llegaste al tiempo máximo, así que se paró sola.', blocked: 'Tu navegador bloqueó el micrófono. Haz clic en el candado de la barra de direcciones, permite el micrófono e inténtalo otra vez.',
+          nomic: 'No se encontró ningún micrófono. Pregúntale a tu profesor/a o elige "Prefiero escribir" en Last Word.', wrong: 'Abre la grabadora desde un ticket de Last Word.', closed: 'La ventana de Last Word se cerró. Vuelve a tu ticket e inténtalo otra vez.' },
+    fr: { title: 'Enregistre ta réponse', hint: 'Clique sur le bouton et commence à parler. Clique encore quand tu as fini. Tu peux l’écouter avant de l’envoyer.',
+          rec: 'Enregistrer', stop: 'Arrêter', use: 'Utiliser cet enregistrement', again: 'Recommencer', sending: 'Envoi…', sent: 'Envoyé ! Cette fenêtre va se fermer.',
+          limit: 'C’est la durée maximale, l’enregistrement s’est arrêté tout seul.', blocked: 'Ton navigateur a bloqué le micro. Clique sur le cadenas dans la barre d’adresse, autorise le micro et réessaie.',
+          nomic: 'Aucun micro trouvé. Demande à ton professeur ou choisis « Je préfère écrire » dans Last Word.', wrong: 'Ouvre l’enregistreur depuis un ticket Last Word.', closed: 'La fenêtre Last Word a été fermée. Retourne à ton ticket et réessaie.' },
+    de: { title: 'Nimm deine Antwort auf', hint: 'Klick auf den Knopf und fang an zu sprechen. Klick noch einmal, wenn du fertig bist. Du kannst sie anhören, bevor du sie schickst.',
+          rec: 'Aufnehmen', stop: 'Stopp', use: 'Diese Aufnahme verwenden', again: 'Neu aufnehmen', sending: 'Wird gesendet…', sent: 'Gesendet! Dieses Fenster schließt sich.',
+          limit: 'Die maximale Zeit ist erreicht, die Aufnahme hat automatisch gestoppt.', blocked: 'Dein Browser hat das Mikrofon blockiert. Klick auf das Schloss in der Adressleiste, erlaube das Mikrofon und versuch es noch einmal.',
+          nomic: 'Kein Mikrofon gefunden. Frag deine Lehrkraft oder wähle „Lieber schreiben“ in Last Word.', wrong: 'Öffne den Rekorder über ein Last-Word-Ticket.', closed: 'Das Last-Word-Fenster wurde geschlossen. Geh zurück zu deinem Ticket und versuch es noch einmal.' }
+  };
+  var params = new URLSearchParams(location.search);
+  var lang = TEXT[params.get('lang')] ? params.get('lang') : 'en';
+  var T = TEXT[lang];
+  var from = params.get('from') || '';
+  var nonce = params.get('n') || '';
+  var maxSeconds = Math.min(300, Math.max(10, Number(params.get('max')) || 120));
+  var $ = function (id) { return document.getElementById(id); };
+  document.documentElement.lang = lang;
+  $('title').textContent = T.title; $('hint').textContent = T.hint; $('rec-label').textContent = T.rec;
+  $('use').textContent = T.use; $('again').textContent = T.again;
+
+  function fail(text) { $('status').textContent = text; $('status').className = 'err'; }
+
+  // Only send recordings back to a Last Word window (Apps Script pages live on googleusercontent.com).
+  var okFrom = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.googleusercontent\.com$/.test(from);
+  if (!okFrom || !nonce || !window.opener) {
+    $('rec').disabled = true; $('rec').hidden = true; $('time').hidden = true; $('hint').hidden = true;
+    fail(T.wrong);
+    return;
+  }
+
+  var stream = null, recorder = null, chunks = [], timer = null, started = 0, recording = null;
+
+  function showTime(s) { $('time').textContent = Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); }
+  function stopStream() { if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; } }
+
+  function start() {
+    $('status').textContent = ''; $('status').className = '';
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
+      stream = s;
+      var type = window.MediaRecorder && MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
+      recorder = type ? new MediaRecorder(s, { mimeType: type, audioBitsPerSecond: 48000 }) : new MediaRecorder(s);
+      chunks = [];
+      recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      recorder.onstop = function () {
+        stopStream();
+        clearInterval(timer);
+        recording = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        $('preview').src = URL.createObjectURL(recording);
+        $('preview').hidden = false; $('after').hidden = false; $('rec').hidden = true;
+        $('use').focus();
+      };
+      recorder.start(1000);
+      started = Date.now();
+      $('rec').classList.add('rec'); $('rec-label').textContent = T.stop;
+      showTime(0);
+      timer = setInterval(function () {
+        var s = (Date.now() - started) / 1000;
+        showTime(s);
+        if (s >= maxSeconds) { stop(); $('status').textContent = T.limit; }
+      }, 250);
+    }).catch(function (err) {
+      fail(err && (err.name === 'NotFoundError' || err.name === 'OverconstrainedError') ? T.nomic : T.blocked);
+    });
+  }
+
+  function stop() {
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+    $('rec').classList.remove('rec'); $('rec-label').textContent = T.rec;
+  }
+
+  $('rec').addEventListener('click', function () { if (recorder && recorder.state === 'recording') stop(); else start(); });
+
+  $('again').addEventListener('click', function () {
+    recording = null; $('preview').hidden = true; $('after').hidden = true; $('rec').hidden = false;
+    showTime(0); start();
+  });
+
+  $('use').addEventListener('click', function () {
+    if (!recording) return;
+    if (!window.opener || window.opener.closed) { fail(T.closed); return; }
+    $('use').disabled = true; $('again').disabled = true; $('status').textContent = T.sending;
+    var reader = new FileReader();
+    reader.onload = function () {
+      window.opener.postMessage({ type: 'lastword-recording', nonce: nonce, dataUrl: reader.result }, from);
+      $('status').textContent = T.sent; $('status').className = '';
+      setTimeout(function () { window.close(); }, 900);
+    };
+    reader.readAsDataURL(recording);
+  });
+
+  window.addEventListener('beforeunload', stopStream);
+})();
+</script>
+</body>
+</html>
