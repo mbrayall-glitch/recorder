@@ -105,10 +105,11 @@
 
   function start() {
     $('status').textContent = ''; $('status').className = '';
-    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
+    // One channel with noise cleanup: clearer speech and half the file size, so it saves faster.
+    navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).then(function (s) {
       stream = s;
       var type = window.MediaRecorder && MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
-      recorder = type ? new MediaRecorder(s, { mimeType: type, audioBitsPerSecond: 48000 }) : new MediaRecorder(s);
+      recorder = type ? new MediaRecorder(s, { mimeType: type, audioBitsPerSecond: 24000 }) : new MediaRecorder(s);
       chunks = [];
       recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
       recorder.onstop = function () {
