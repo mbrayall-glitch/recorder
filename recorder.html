@@ -85,6 +85,10 @@
   var maxSeconds = Math.min(300, Math.max(10, Number(params.get('max')) || 120));
   var $ = function (id) { return document.getElementById(id); };
   document.documentElement.lang = lang;
+  // Teachers recording a listening clip get their own wording (always English).
+  if (params.get('mode') === 'clip') {
+    T = Object.assign({}, TEXT.en, { title: 'Record a listening clip', hint: 'Click the button and start talking. Click it again when you\'re done. Listen back, then click Use this recording to add it to the question.' });
+  }
   $('title').textContent = T.title; $('hint').textContent = T.hint; $('rec-label').textContent = T.rec;
   $('use').textContent = T.use; $('again').textContent = T.again;
 
